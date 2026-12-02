@@ -1,4 +1,4 @@
-﻿cmake_minimum_required(VERSION 3.25)
+cmake_minimum_required(VERSION 3.25)
 
 project(LiteCapture
     VERSION 0.1.0
@@ -17,6 +17,9 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets)
 
 add_executable(LiteCapture
     src/main.cpp
+    src/Panel.cpp
+    src/PreviewPanel.cpp
+    src/capture/ScreenCapture.cpp
 )
 
 target_link_libraries(LiteCapture
@@ -31,3 +34,6 @@ if(WIN32)
         NOMINMAX
     )
 endif()
+
+
+
