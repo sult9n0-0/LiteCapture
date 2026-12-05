@@ -6,6 +6,8 @@
 #include <QPainter>
 #include <windows.h>
 #include <cstring>
+#include <QElapsedTimer>
+#include <QDebug>
 
 ScreenCapture::ScreenCapture(QObject* parent)
     : QObject(parent)
@@ -39,6 +41,8 @@ bool ScreenCapture::isCapturing() const
 
 void ScreenCapture::captureFrame()
 {
+    QElapsedTimer captureClock;
+    captureClock.start();
     QScreen* screen = QGuiApplication::primaryScreen();
     if (!screen)
         return;
@@ -130,6 +134,30 @@ void ScreenCapture::captureFrame()
         }
     }
 
+    static QElapsedTimer reportClock;
+    static int frameCount = 0;
+    static qint64 totalCaptureNs = 0;
+
+    if (!reportClock.isValid())
+        reportClock.start();
+
+    ++frameCount;
+    totalCaptureNs += captureClock.nsecsElapsed();
+
+    if (reportClock.elapsed() >= 2000)
+    {
+        const double averageMs =
+            totalCaptureNs / 1000000.0 / frameCount;
+
+        qDebug() << "Capture FPS:"
+                 << frameCount * 1000.0 / reportClock.elapsed()
+                 << "| Average capture time:"
+                 << averageMs << "ms";
+
+        frameCount = 0;
+        totalCaptureNs = 0;
+        reportClock.restart();
+    }
     emit frameReady(image);
 }
 

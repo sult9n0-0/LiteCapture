@@ -1,13 +1,22 @@
 #include "Panel.h"
 #include "PreviewPanel.h"
 #include "capture/ScreenCapture.h"
+#include "capture/DxgiCapture.h"
+#include "core/RecordingController.h"
+#include "core/RecordingSession.h"
 #include <QApplication>
+#include <QMutex>
+#include <QMutexLocker>
+#include <QTimer>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QElapsedTimer>
 #include <QFrame>
+#include <QFileDialog>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMainWindow>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QSizePolicy>
 #include <QVBoxLayout>
@@ -156,6 +165,8 @@ int main(int argc, char *argv[])
     )");
 
     QMainWindow window;
+    auto* recorder = new RecordingController(&window);
+    auto* recordingSession = new RecordingSession(&window);
     window.setWindowTitle("LiteCapture");
     window.resize(1050, 800);
     window.setMinimumSize(850, 700);
@@ -270,8 +281,64 @@ int main(int argc, char *argv[])
 
     auto* preview = new PreviewPanel;
     auto* capture = new ScreenCapture(&window);
-    QObject::connect(capture, &ScreenCapture::frameReady,
-                     preview, &PreviewPanel::setPreviewImage);
+    auto* dxgiCapture = new DxgiCapture(&window);
+
+    QMutex previewMutex;
+    QImage latestPreviewFrame;
+
+    QObject::connect(
+        dxgiCapture,
+        &DxgiCapture::captureError,
+        &window,
+        [](const QString& message) {
+            qWarning() << "DXGI error:" << message;
+        }
+    );
+
+    QObject::connect(fps, &QComboBox::currentTextChanged,
+        &window, [dxgiCapture](const QString& value) {
+            dxgiCapture->setTargetFps(
+                value.section(" ", 0, 0).toInt()
+            );
+        });
+
+    QObject::connect(
+        dxgiCapture,
+        &DxgiCapture::frameReady,
+        &window,
+        [&](const QImage& frame) {
+            {
+                QMutexLocker locker(&previewMutex);
+                latestPreviewFrame = frame;
+            }
+
+            if (recorder->state() ==
+                RecordingController::State::Recording)
+            {
+                recordingSession->writeFrame(frame);
+            }
+        }
+    );
+
+    auto* previewTimer = new QTimer(&window);
+    previewTimer->setInterval(16);
+
+    QObject::connect(previewTimer, &QTimer::timeout,
+        &window, [&]() {
+            QImage frame;
+
+            {
+                QMutexLocker locker(&previewMutex);
+                if (latestPreviewFrame.isNull())
+                    return;
+
+                frame = latestPreviewFrame;
+            }
+
+            preview->setPreviewImage(frame);
+        });
+
+    previewTimer->start();
     workspace->addWidget(preview, 3);
     workspace->addWidget(sidebarWidget, 2);
 
@@ -295,14 +362,86 @@ int main(int argc, char *argv[])
     buttons->setSpacing(12);
 
     auto* startButton = new QPushButton("Start Recording");
-    startButton->setEnabled(false);
 
     auto* pauseButton = new QPushButton("Pause");
     pauseButton->setObjectName("secondaryButton");
     pauseButton->setEnabled(false);
 
+    auto* stopButton = new QPushButton("Stop");
+    stopButton->setObjectName("secondaryButton");
+    stopButton->setEnabled(false);
+
     buttons->addWidget(startButton);
     buttons->addWidget(pauseButton);
+    buttons->addWidget(stopButton);
+
+    QObject::connect(startButton, &QPushButton::clicked,
+    &window, [recordingSession, recorder, capture, fps, &window]() {
+        const QString path = QFileDialog::getSaveFileName(
+            &window,
+            "Save Recording",
+            "LiteCapture_Recording.mp4",
+            "MP4 Video (*.mp4)"
+        );
+
+        if (path.isEmpty())
+            return;
+
+        const int selectedFps = fps->currentText().section(" ", 0, 0).toInt();
+        if (!recordingSession->start(path, selectedFps))
+            return;
+
+        recorder->start();
+    });
+
+    QObject::connect(pauseButton, &QPushButton::clicked,
+        recorder, [recorder, recordingSession]() {
+            if (recorder->state() == RecordingController::State::Recording)
+            {
+                recordingSession->pause();
+                recorder->pause();
+            }
+            else
+            {
+                recordingSession->resume();
+                recorder->resume();
+            }
+        });
+    QObject::connect(stopButton, &QPushButton::clicked,
+        &window, [recordingSession, recorder]() {
+            recordingSession->stop();
+            recorder->stop();
+        });
+
+    QObject::connect(recordingSession, &RecordingSession::errorOccurred,
+        &window, [recordingSession, recorder, &window](const QString& message) {
+            recordingSession->stop();
+            recorder->stop();
+            QMessageBox::critical(&window, "Recording Error", message);
+        });
+
+    QObject::connect(recorder, &RecordingController::stateChanged,
+        &window, [=](RecordingController::State state) {
+            const bool active =
+                state == RecordingController::State::Recording ||
+                state == RecordingController::State::Paused;
+
+            startButton->setEnabled(
+                state == RecordingController::State::Idle ||
+                state == RecordingController::State::Stopped
+            );
+
+            pauseButton->setEnabled(active);
+            stopButton->setEnabled(active);
+
+            pauseButton->setText(
+                state == RecordingController::State::Paused
+                    ? "Resume" : "Pause"
+            );
+        });
+
+    QObject::connect(recorder, &RecordingController::elapsedTimeChanged,
+                     timer, &QLabel::setText);
 
     recordingLayout->addWidget(timer);
     recordingLayout->addLayout(buttons);
@@ -315,10 +454,26 @@ int main(int argc, char *argv[])
 
     window.setCentralWidget(central);
     window.show();
-    capture->start(10);
+    // Legacy capture is retained as a fallback but not started.
+    dxgiCapture->start();
 
     return app.exec();
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 

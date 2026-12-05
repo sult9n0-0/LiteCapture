@@ -2,9 +2,9 @@
 
 #include <QFrame>
 #include <QImage>
-#include <QImage>
 
-class QLabel;
+class PreviewImageWidget;
+class QWidget;
 
 class PreviewPanel : public QFrame
 {
@@ -13,14 +13,7 @@ public:
 
     void setPreviewImage(const QImage& image);
 
-protected:
-    void resizeEvent(QResizeEvent* event) override;
-
 private:
-    QLabel* imageLabel = nullptr;
+    PreviewImageWidget* imageWidget = nullptr;
     QWidget* idleWidget = nullptr;
-    QImage currentFrame;
-
-    void updatePreview();
 };
-

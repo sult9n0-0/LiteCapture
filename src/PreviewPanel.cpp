@@ -36,6 +36,49 @@ protected:
     }
 };
 
+class PreviewImageWidget : public QWidget
+{
+public:
+    explicit PreviewImageWidget(QWidget* parent = nullptr)
+        : QWidget(parent)
+    {
+        setMinimumSize(1, 1);
+        setAttribute(Qt::WA_OpaquePaintEvent);
+    }
+
+    void setImage(const QImage& image)
+    {
+        currentFrame = image;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.fillRect(rect(), QColor("#080A0D"));
+
+        if (currentFrame.isNull())
+            return;
+
+        QSize scaledSize = currentFrame.size();
+        scaledSize.scale(size(), Qt::KeepAspectRatio);
+
+        const QRect targetRect(
+            (width() - scaledSize.width()) / 2,
+            (height() - scaledSize.height()) / 2,
+            scaledSize.width(),
+            scaledSize.height()
+        );
+
+        painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
+        painter.drawImage(targetRect, currentFrame);
+    }
+
+private:
+    QImage currentFrame;
+};
+
 PreviewPanel::PreviewPanel(QWidget* parent)
     : QFrame(parent)
 {
@@ -78,13 +121,11 @@ PreviewPanel::PreviewPanel(QWidget* parent)
     idleLayout->addWidget(message);
     idleLayout->addWidget(detail);
 
-    imageLabel = new QLabel;
-    imageLabel->setAlignment(Qt::AlignCenter);
-    imageLabel->setMinimumSize(1, 1);
-    imageLabel->setStyleSheet("background: #080A0D;");
+    imageWidget = new PreviewImageWidget;
+    imageWidget->setMinimumSize(1, 1);
 
     stack->addWidget(idleWidget);
-    stack->addWidget(imageLabel);
+    stack->addWidget(imageWidget);
     stack->setCurrentWidget(idleWidget);
 
     layout->addWidget(heading);
@@ -93,41 +134,17 @@ PreviewPanel::PreviewPanel(QWidget* parent)
 
 void PreviewPanel::setPreviewImage(const QImage& image)
 {
-    if (image.isNull())
+    if (image.isNull() || !imageWidget)
         return;
 
-    currentFrame = image;
-    updatePreview();
-}
-
-void PreviewPanel::updatePreview()
-{
-    if (currentFrame.isNull() || !imageLabel)
-        return;
-
-    imageLabel->setPixmap(
-        QPixmap::fromImage(currentFrame).scaled(
-            imageLabel->size(),
-            Qt::KeepAspectRatio,
-            Qt::FastTransformation
-        )
-    );
+    imageWidget->setImage(image);
 
     auto* stack = qobject_cast<QStackedLayout*>(
-        imageLabel->parentWidget()->layout()
+        imageWidget->parentWidget()->layout()
     );
+
     if (stack)
-        stack->setCurrentWidget(imageLabel);
-
-    imageLabel->show();
-}
-
-void PreviewPanel::resizeEvent(QResizeEvent* event)
-{
-    QFrame::resizeEvent(event);
-
-    if (!currentFrame.isNull())
-        updatePreview();
+        stack->setCurrentWidget(imageWidget);
 }
 
 
